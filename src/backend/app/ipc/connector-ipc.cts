@@ -38,6 +38,7 @@ export interface ConnectorIpcContext {
   testChat: TestChatService;
   providerHealth: Map<ProviderId, ProviderHealth>;
   sendToRenderer: (channel: string, payload: unknown) => void;
+  onApiStateChanged?: () => void;
 }
 
 function validateIpc(event: IpcMainInvokeEvent, ctx: ConnectorIpcContext, args: unknown[], expected: number): void {
@@ -79,6 +80,7 @@ export async function buildConnectorSnapshot(ctx: ConnectorIpcContext): Promise<
 
 export function registerConnectorIpc(ctx: ConnectorIpcContext): void {
   const pushSnapshot = async (): Promise<ConnectorSnapshot> => {
+    ctx.onApiStateChanged?.();
     const snap = await buildConnectorSnapshot(ctx);
     ctx.sendToRenderer('connector:state-changed', snap);
     return snap;

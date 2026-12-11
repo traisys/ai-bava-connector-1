@@ -12,15 +12,16 @@ import {
   ModelAliasStore,
   ResourceUsageStore,
 } from '../../storage/connector-stores.cjs';
-import { registerConnectorIpc } from '../ipc/connector-ipc.cjs';
+import { buildConnectorSnapshot, registerConnectorIpc } from '../ipc/connector-ipc.cjs';
 import { registerEditMenu } from '../menus/desktop-menus.cjs';
 import { registerAppProtocol } from '../protocol/app-protocol.cjs';
 import { createMainWindow } from '../windows/main-window.cjs';
 import { loadInitialPage } from '../windows/window-startup.cjs';
 import { WindowState } from '../windows/window-state.cjs';
 import { appPaths, pageUrl, publicVersion } from './app-paths.cjs';
+import { ConnectorTray } from './tray.cjs';
 
-/** Loads persisted stores, boots ConnectorCore + UnifiedApiServer, and opens the main window. */
+/** Loads persisted stores, boots ConnectorCore + UnifiedApiServer, and opens the main window + System Tray. */
 export async function openWindow(): Promise<void> {
   const dataDir = app.getPath('userData');
   const settings = new ConnectorSettingsStore(join(dataDir, 'connector-settings.json'));
@@ -64,11 +65,10 @@ export async function openWindow(): Promise<void> {
     }
   };
 
-  const unsubscribeMonitor = monitor.subscribe((event) => {
-    sendToRenderer('connector:connection-event', event);
-  });
+  let isQuitting = false;
+  let tray: ConnectorTray | undefined;
 
-  registerConnectorIpc({
+  const ipcCtx = {
     window,
     pageUrl,
     version: publicVersion,
@@ -77,21 +77,65 @@ export async function openWindow(): Promise<void> {
     testChat,
     providerHealth,
     sendToRenderer,
+    onApiStateChanged: () => tray?.refresh(),
+  };
+
+  registerConnectorIpc(ipcCtx);
+
+  const pushState = async () => {
+    tray?.refresh();
+    sendToRenderer('connector:state-changed', await buildConnectorSnapshot(ipcCtx));
+  };
+
+  const shutdownAndQuit = () => {
+    if (isQuitting) return;
+    isQuitting = true;
+    unsubscribeMonitor();
+    testChat.stopAll();
+    tray?.destroy();
+    void apiServer.stop().finally(() => app.quit());
+  };
+
+  tray = new ConnectorTray({
+    iconPath: appPaths.icon,
+    window,
+    getApiStatus: () => apiServer.status(),
+    onStartApi: async () => {
+      await apiServer.start().catch(() => undefined);
+      await pushState();
+    },
+    onStopApi: async () => {
+      await apiServer.stop().catch(() => undefined);
+      await pushState();
+    },
+    onQuit: shutdownAndQuit,
+  });
+
+  const unsubscribeMonitor = monitor.subscribe((event) => {
+    sendToRenderer('connector:connection-event', event);
   });
 
   const focusMainWindow = () => {
     if (window.isDestroyed()) return;
     if (window.isMinimized()) window.restore();
+    window.show();
     window.focus();
   };
   app.on('second-instance', focusMainWindow);
 
-  let shuttingDown = false;
+  window.on('close', (event) => {
+    if (!isQuitting && settings.get().minimizeToTray) {
+      event.preventDefault();
+      window.hide();
+    }
+  });
+
   app.on('before-quit', () => {
-    if (shuttingDown) return;
-    shuttingDown = true;
+    if (isQuitting) return;
+    isQuitting = true;
     unsubscribeMonitor();
     testChat.stopAll();
+    tray?.destroy();
     void apiServer.stop();
   });
 
@@ -99,6 +143,7 @@ export async function openWindow(): Promise<void> {
     app.removeListener('second-instance', focusMainWindow);
     unsubscribeMonitor();
     testChat.stopAll();
+    tray?.destroy();
     void apiServer.stop();
   });
 
