@@ -4,6 +4,34 @@
 
 ---
 
+## 0.1.3 — Единая маркировка провайдера в `/v1/models`
+
+### Реализовано
+
+- **Унификация префиксов провайдера (`provider-discovery.cts`, `connector-core.cts`):**
+  - Все модели в каталоге и в ответе `GET /v1/models` (включая **NVIDIA NIM**) теперь всегда имеют явный префикс `<providerId>:` (например, `nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b`, `nvidia:minimaxai/minimax-m3.1-flash`, `openrouter:nvidia/nemotron-3.5-super-vl:free`).
+  - В объекты `GET /v1/models` добавлены поля `display_name` (вида `NVIDIA NIM / minimaxai/minimax-m3.1-flash` и `bava/coder → NVIDIA NIM / ...`) и `provider_name`, чтобы в AI Bava Coder и внешних клиентах провайдер модели был виден сразу.
+  - В `ProviderCatalogStore.resolve` сохранена полная обратная совместимость со старыми кэшированными записями NVIDIA без префикса.
+- **Дистрибуция (`release/0.1.3/`):**
+  - Собраны `AI-Bava-Connector-Setup-0.1.3.exe` и `AI-Bava-Connector-Portable-0.1.3.exe`.
+
+---
+
+## 0.1.2 — Integration & Windows x64 Release
+
+### Реализовано
+
+- **Интеграционные и регрессионные проверки (`test/integration-012.test.cjs`):**
+  - Подтверждено сквозное проксирование потокового **Tool Calling** (`SSE`) через логический псевдоним `bava/coder` с авторизацией по профилю клиента **`AI Bava Coder`**.
+  - Подтверждён принудительный обрыв активного стрима (`ConnectionMonitor.abort`) с немедленной отменой upstream-запроса и фиксацией статуса `aborted`.
+  - Подтверждено полное сохранение и восстановление всех настроек, ключей (DPAPI), алиасов `bava/*`, профилей клиентов и статистики `Resource Usage` после перезапуска.
+- **Оптимизация упаковки Windows x64:**
+  - Фронтенд-зависимости (`react`, `@mui/*`, `@emotion/*`) перенесены в `devDependencies`, так как полностью бандлятся Vite в `dist/frontend/` с разбиением чанков (`manualChunks`), что исключило попадание лишних файлов `node_modules` в `app.asar`.
+- **Дистрибуция (`release/0.1.2/`):**
+  - Собраны установочный дистрибутив `AI-Bava-Connector-Setup-0.1.2.exe` (NSIS x64) и переносимая сборка `AI-Bava-Connector-Portable-0.1.2.exe`.
+
+---
+
 ## 0.1.1 — Desktop Interface (React + Vite + Material UI) & System Tray
 
 ### Реализовано
