@@ -1,9 +1,9 @@
 {
   "name": "ai-bava-connector",
   "productName": "AI-Bava-Connector",
-  "version": "0.1.3",
-  "shortVersion": "0.1.3",
-  "shortVersionWindows": "0.1.3.0",
+  "version": "0.1.4",
+  "shortVersion": "0.1.4",
+  "shortVersionWindows": "0.1.4.0",
   "description": "AI Bava Connector — centralized desktop LLM provider manager and local OpenAI-compatible gateway for Windows",
   "private": true,
   "main": "dist/backend/app/main.cjs",

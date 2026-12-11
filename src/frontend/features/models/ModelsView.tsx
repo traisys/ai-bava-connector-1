@@ -51,6 +51,10 @@ export function ModelsView({ snapshot, onSnapshot, onNotify }: ModelsViewProps) 
   const { curation } = snapshot.settings;
   const selectedSet = useMemo(() => new Set(curation.exposedModels), [curation.exposedModels]);
   const exposedSet = useMemo(() => new Set(snapshot.exposedModelIds), [snapshot.exposedModelIds]);
+  const providerNameById = useMemo(
+    () => new Map(snapshot.providers.map((p) => [p.id, p.name])),
+    [snapshot.providers],
+  );
 
   const filteredModels = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -206,9 +210,18 @@ export function ModelsView({ snapshot, onSnapshot, onNotify }: ModelsViewProps) 
                         </Tooltip>
                       </TableCell>
                       <TableCell>
-                        <Typography variant="body2" sx={{ fontWeight: 600 }}>{m.label}</Typography>
+                        <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
+                          <Chip
+                            size="small"
+                            color="primary"
+                            variant="outlined"
+                            label={providerNameById.get(m.provider) ?? m.provider}
+                            sx={{ height: 20, fontSize: 10.5 }}
+                          />
+                          <Typography variant="body2" sx={{ fontWeight: 600 }}>{m.label}</Typography>
+                        </Stack>
                         <Typography variant="caption" color="text.secondary" sx={{ fontFamily: monoFont }}>
-                          {m.id}
+                          {m.id.startsWith(`${m.provider}:`) ? m.id : `${m.provider}:${m.id}`}
                         </Typography>
                       </TableCell>
                       <TableCell>
