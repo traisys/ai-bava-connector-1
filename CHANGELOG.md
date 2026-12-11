@@ -4,14 +4,22 @@
 
 ---
 
-## [Unreleased] — Подготовка к версии 0.1.0
+## 0.1.0 — Connector Core & Unified API
 
-### Документация и архитектура
+### Реализовано
 
-- Проект выделен в самостоятельный продукт **AI Bava Connector** на базе технологического задела экосистемы **AI BavaAgents** (реестр провайдеров, каталог моделей, DPAPI-хранилище ключей, SSE-клиент и инфраструктура сборки Windows x64).
-- Утверждена концепция и архитектура версии **1.1** ([docs/CONCEPT.md](docs/CONCEPT.md), [ARCHITECTURE.md](ARCHITECTURE.md)):
-  - переход пользовательского интерфейса на стек **React + TypeScript + Vite + Material UI** с визуальным стилем инфраструктурного пульта и правой панелью **Live Connections Monitor** («мини-Wireshark» уровня соединений);
-  - отделение `ConnectorCore` и `UnifiedApiServer` от Electron UI с прицелом на дальнейшее использование в **AI Bava Gateway**;
-  - расширение функционального объёма v0.1.x: управление витриной моделей и **Paid Lock**, логические псевдонимы моделей (`bava/*`), именованные профили клиентов (**Client Profiles**), фоновый режим в **System Tray**, расширенные локальные/облачные пресеты и нативное обогащение **Ollama** (`/api/tags`, `/api/ps`), маршруты `POST /v1/embeddings` и `GET /health`, экспресс-проверка моделей (`Probe`) и блок `Quick Connect`.
-- Сформирован пошаговый план реализации контрольных точек `0.1.0` → `0.1.1` → `0.1.2` ([docs/ROADMAP.md](docs/ROADMAP.md)), обновлены правила разработки ([AGENTS.md](AGENTS.md)), модель безопасности ([docs/SECURITY.md](docs/SECURITY.md)), руководство по использованию и интеграции ([docs/USER_GUIDE.md](docs/USER_GUIDE.md)) и справочник провайдеров/моделей ([docs/MODELS.md](docs/MODELS.md)).
-- Удалены устаревшие отчёты, аудиты и бэклоги, относившиеся исключительно к кодовому агенту `AI-Bava-Coder-2`.
+- **Изоляция продукта и очистка шаблона:**
+  - Идентификаторы проекта переведены на `ai-bava-connector` / `AI-Bava-Connector` / `com.bavastudio.aibavaconnector` (`%APPDATA%\AI-Bava-Connector`), версия установлена в `0.1.0`.
+  - Удалены модули и зависимости кодера (`agent/`, `workspace/`, `approval/`, парсеры PDF/DOCX `mammoth`, `pdfjs-dist`, `koffi`).
+- **Модернизация подсистемы провайдеров (`src/backend/providers/`):**
+  - Добавлены облачные пресеты: `Google Gemini`, `OpenAI`, `Groq`, `Mistral AI`, `Cerebras`, `DeepSeek`, `Together AI`, `Fireworks AI`, `xAI (Grok)`, `Anthropic (OpenAI Compat)` наряду со встроенными `NVIDIA NIM` и `OpenRouter`.
+  - В `ProviderRegistryStore` добавлено редактирование провайдеров (`update`), поддержка пользовательских HTTP-заголовков, включения/отключения провайдеров и архитектурный задел под будущие локальные `http://` провайдеры без обязательного API-ключа (`v0.2.0`).
+  - Реализован экспресс-тест моделей `probeProviderModel` (`TTFT`, `tok/s`, проверка streaming и `Tool Calling`) с сохранением результатов в `ProviderCatalogStore`.
+  - Реализован универсальный проксирующий адаптер `openai-proxy.cts` для `chat/completions` (`stream: true` SSE и `stream: false` JSON, автоматический retry backoff) и `embeddings`.
+- **Независимое от Electron ядро и локальный API (`src/backend/connector/`, `src/backend/storage/`, `src/backend/chat/`):**
+  - Хранилища с атомарной записью: `ConnectorSettingsStore`, `ModelAliasStore` (`bava/*`), `ClientProfileStore` (именные Bearer-токены с преднастроенным профилем `AI Bava Coder`), `ResourceUsageStore`.
+  - `ConnectionMonitor` — отслеживание активных и последних соединений (только метаданные, без текстов промптов/ответов) с принудительной отменой (`abort`).
+  - `ConnectorCore` — разрешение алиасов `bava/*`, фильтрация витрины моделей (`all` / `free-only` / `selected`), жёсткий замок `Paid Lock`, проксирование `chat/completions`, `embeddings` и `probeModel`.
+  - `UnifiedApiServer` (`node:http`, `127.0.0.1:11435` по умолчанию): `GET /health`, `GET /v1/models`, `POST /v1/chat/completions`, `POST /v1/embeddings`, авторизация по профилям клиентов и корректное завершение активных потоков.
+  - Лёгкий `TestChatService` поверх `ConnectorCore` и обновлённая Electron-оболочка (`preload`, валидированный IPC `window.connector`, стартовая диагностическая заглушка UI до `v0.1.1`).
+- **Проверки:** добавлены и пройдены целевые тесты `test/architecture.test.cjs`, `test/connector-core.test.cjs`, `test/unified-api-server.test.cjs`.
