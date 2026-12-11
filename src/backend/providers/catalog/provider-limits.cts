@@ -1,4 +1,4 @@
-import type { ProviderLimitsDetail, ProviderLimitsResult } from '../../../shared/contracts/provider-api.cjs';
+import type { ProviderLimitsDetail, ProviderLimitsResult } from '../../../shared/types/provider.cjs';
 import { isRecord } from '../../../shared/utils/errors.cjs';
 
 export interface ProviderLimitTarget {

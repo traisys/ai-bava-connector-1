@@ -39,13 +39,17 @@ export async function testProviderConnection(
     : providerOrId;
   if (!provider) throw new ChatError('Select a supported AI provider.');
   const providerId = provider.id;
-  const key = normalizeApiKey(apiKey, provider.name);
+  const trimmedKey = apiKey.trim();
+  const key = trimmedKey ? normalizeApiKey(trimmedKey, provider.name) : '';
+  if (!key && !provider.apiKeyOptional) {
+    throw new ChatError(`Enter a valid ${provider.name} API key.`);
+  }
   const timeout = AbortSignal.timeout(20_000);
   const requestSignal = AbortSignal.any([signal, timeout]);
-  const headers = {
-    Authorization: `Bearer ${key}`,
+  const headers: Record<string, string> = {
     Accept: 'application/json',
     ...provider.headers,
+    ...(key ? { Authorization: `Bearer ${key}` } : {}),
   };
   const checkedJson = async (url: string): Promise<unknown> => {
     let response: Response;

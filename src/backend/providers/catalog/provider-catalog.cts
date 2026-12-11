@@ -6,6 +6,7 @@ import {
   type ModelSpec,
   type ProviderConfig,
   type ProviderId,
+  type ProviderKind,
   type ProviderPreset,
 } from '../../../shared/types/provider.cjs';
 
@@ -16,27 +17,37 @@ export {
   type ModelSpec,
   type ProviderConfig,
   type ProviderId,
+  type ProviderKind,
   type ProviderPreset,
 };
 
 export const providerSlugPattern = /^[a-z][a-z0-9-]{1,31}$/;
 
 export const providerPresets: readonly ProviderPreset[] = [
-  { id: 'gemini', name: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', placeholder: 'AIza...' },
-  { id: 'openai', name: 'OpenAI', baseUrl: 'https://api.openai.com/v1', placeholder: 'sk-...' },
-  { id: 'groq', name: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', placeholder: 'gsk_...' },
-  { id: 'mistral', name: 'Mistral AI', baseUrl: 'https://api.mistral.ai/v1', placeholder: 'Mistral API key' },
-  { id: 'cerebras', name: 'Cerebras', baseUrl: 'https://api.cerebras.ai/v1', placeholder: 'csk-...' },
+  { id: 'gemini', name: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', placeholder: 'AIza...', kind: 'cloud' },
+  { id: 'openai', name: 'OpenAI', baseUrl: 'https://api.openai.com/v1', placeholder: 'sk-...', kind: 'cloud' },
+  { id: 'groq', name: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', placeholder: 'gsk_...', kind: 'cloud' },
+  { id: 'mistral', name: 'Mistral AI', baseUrl: 'https://api.mistral.ai/v1', placeholder: 'Mistral API key', kind: 'cloud' },
+  { id: 'cerebras', name: 'Cerebras', baseUrl: 'https://api.cerebras.ai/v1', placeholder: 'csk-...', kind: 'cloud' },
+  { id: 'deepseek', name: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', placeholder: 'sk-...', kind: 'cloud' },
+  { id: 'together', name: 'Together AI', baseUrl: 'https://api.together.xyz/v1', placeholder: 'Together API key', kind: 'cloud' },
+  { id: 'fireworks', name: 'Fireworks AI', baseUrl: 'https://api.fireworks.ai/inference/v1', placeholder: 'fw_...', kind: 'cloud' },
+  { id: 'xai', name: 'xAI (Grok)', baseUrl: 'https://api.x.ai/v1', placeholder: 'xai-...', kind: 'cloud' },
+  { id: 'anthropic', name: 'Anthropic (OpenAI Compat)', baseUrl: 'https://api.anthropic.com/v1', placeholder: 'sk-ant-...', kind: 'cloud' },
 ];
 
 export const providers: Record<BuiltinProviderId, ProviderConfig> = {
   nvidia: {
     id: 'nvidia',
-    name: 'NVIDIA',
+    name: 'NVIDIA NIM',
     baseUrl: 'https://integrate.api.nvidia.com/v1',
     endpoint: 'https://integrate.api.nvidia.com/v1/chat/completions',
     modelsEndpoint: 'https://integrate.api.nvidia.com/v1/models',
+    embeddingsEndpoint: 'https://integrate.api.nvidia.com/v1/embeddings',
     builtin: true,
+    kind: 'cloud',
+    apiKeyOptional: false,
+    enabled: true,
   },
   openrouter: {
     id: 'openrouter',
@@ -44,29 +55,47 @@ export const providers: Record<BuiltinProviderId, ProviderConfig> = {
     baseUrl: 'https://openrouter.ai/api/v1',
     endpoint: 'https://openrouter.ai/api/v1/chat/completions',
     modelsEndpoint: 'https://openrouter.ai/api/v1/models',
+    embeddingsEndpoint: 'https://openrouter.ai/api/v1/embeddings',
     authCheckEndpoint: 'https://openrouter.ai/api/v1/auth/key',
-    headers: { 'X-Title': 'AI-Bava-Coder-2' },
+    headers: { 'X-Title': 'AI-Bava-Connector' },
     builtin: true,
+    kind: 'cloud',
+    apiKeyOptional: false,
+    enabled: true,
   },
 };
 
-export function normalizeProviderBaseUrl(rawUrl: string): string {
+export function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+}
+
+export function normalizeProviderBaseUrl(rawUrl: string, allowInsecureLocal = false): string {
   const trimmed = rawUrl.trim();
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
-    throw new ChatError('Enter a valid HTTPS provider Base URL (for example, https://api.openai.com/v1).');
+    throw new ChatError('Enter a valid provider Base URL (for example, https://api.openai.com/v1).');
   }
-  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash) {
-    throw new ChatError('Provider Base URL must use HTTPS without credentials or query parameters.');
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new ChatError('Provider Base URL must not contain embedded credentials, query parameters, or fragments.');
   }
   const host = parsed.hostname.toLowerCase();
-  if (!host || host === 'localhost' || host === '127.0.0.1' || host === '::1' || host.endsWith('.local')) {
-    throw new ChatError('Enter a public HTTPS provider hostname.');
+  if (!host) {
+    throw new ChatError('Enter a valid provider hostname.');
+  }
+  if (parsed.protocol === 'https:') {
+    if (!allowInsecureLocal && (isLoopbackHost(host) || host.endsWith('.local'))) {
+      throw new ChatError('Enter a public HTTPS provider hostname.');
+    }
+  } else if (parsed.protocol === 'http:' && allowInsecureLocal) {
+    // Allowed for explicit local/LAN providers (forward-compatible for v0.2.0 local engines).
+  } else {
+    throw new ChatError('Provider Base URL must use HTTPS.');
   }
   let pathname = parsed.pathname.replace(/\/+$/, '');
-  pathname = pathname.replace(/\/(?:chat\/completions|models)$/i, '');
+  pathname = pathname.replace(/\/(?:chat\/completions|models|embeddings)$/i, '');
   return `${parsed.origin}${pathname}`;
 }
 
@@ -80,14 +109,13 @@ export const aiModels = [
 ] as const;
 
 export const defaultAiModel: AiModel = aiModels[0];
-export const fallbackToolModel: AiModel = aiModels[1];
 
 export const modelSpecs: Record<string, ModelSpec> = {
   'nvidia/nemotron-3.5-lightning-30b-a3b': {
     id: 'nvidia/nemotron-3.5-lightning-30b-a3b',
     apiModel: 'nvidia/nemotron-3.5-lightning-30b-a3b',
     provider: 'nvidia',
-    label: 'Nemotron 3.5 Lightning 30B (NVIDIA)',
+    label: 'Nemotron 3.5 Lightning 30B (NVIDIA NIM)',
     tools: false,
     vision: false,
     free: true,
@@ -97,7 +125,7 @@ export const modelSpecs: Record<string, ModelSpec> = {
     id: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
     apiModel: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
     provider: 'nvidia',
-    label: 'Nemotron 3.5 Super VL (NVIDIA)',
+    label: 'Nemotron 3.5 Super VL (NVIDIA NIM)',
     tools: true,
     vision: true,
     free: true,
@@ -146,7 +174,7 @@ export const aiModelLabels: Record<string, string> = Object.fromEntries(
 );
 
 export function isProviderId(value: unknown): value is ProviderId {
-  return typeof value === 'string' && providerSlugPattern.test(value) && value !== 'all';
+  return typeof value === 'string' && providerSlugPattern.test(value) && value !== 'all' && value !== 'bava';
 }
 
 export function isBuiltinProviderId(value: unknown): value is BuiltinProviderId {
@@ -190,20 +218,6 @@ export function modelSpec(model: string, dynamicCatalog?: ReadonlyMap<string, Mo
   };
 }
 
-export function selectWorkspaceModel(chatModel: string, workspace: boolean, dynamicCatalog?: ReadonlyMap<string, ModelSpec>): AiModel {
-  if (!workspace) return chatModel;
-  return chatModel === defaultAiModel && !modelSpec(chatModel, dynamicCatalog).tools ? fallbackToolModel : chatModel;
-}
-
-export function modelSupportsVision(model: string, dynamicCatalog?: ReadonlyMap<string, ModelSpec>): boolean {
-  return modelSpec(model, dynamicCatalog).vision;
-}
-
-export function workspaceModelMap(specs: readonly ModelSpec[] = Object.values(modelSpecs)): Record<string, string> {
-  const map = new Map(specs.map((spec) => [spec.id, spec]));
-  return Object.fromEntries(specs.map((spec) => [spec.id, selectWorkspaceModel(spec.id, true, map)]));
-}
-
 export function positiveTokens(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
@@ -212,10 +226,6 @@ export function outputTokens(spec: ModelSpec, withTools: boolean): number {
   const preferred = withTools ? (spec.provider === 'nvidia' ? 16_384 : 8_192) : 4_096;
   const context = spec.contextLength ?? 128_000;
   return Math.max(1, Math.min(preferred, spec.maxOutputTokens ?? preferred, Math.floor(context / 4)));
-}
-
-export function modelContextBytes(spec: ModelSpec, withTools: boolean): number {
-  return Math.max(0, ((spec.contextLength ?? 128_000) - outputTokens(spec, withTools) - 256) * 2);
 }
 
 export function outputTokenParameter(spec: ModelSpec, provider: ProviderConfig): 'max_tokens' | 'max_completion_tokens' {

@@ -1,14 +1,42 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import type { ModelSpec, ProviderId } from '../index.cjs';
-import { aiModelLabels, aiModels, isProviderId, isValidModelId, modelSpec, modelSpecs, providerOfModel, selectWorkspaceModel } from '../index.cjs';
-import type { ProviderConnectionStatus, ProviderModelEntry } from '../../../shared/contracts/desktop-api.cjs';
+import type {
+  ModelProbeResult,
+  ModelSpec,
+  ProviderConnectionStatus,
+  ProviderId,
+  ProviderModelEntry,
+} from '../../../shared/types/provider.cjs';
+import {
+  aiModelLabels,
+  aiModels,
+  isProviderId,
+  isValidModelId,
+  modelSpec,
+  modelSpecs,
+  providerOfModel,
+} from './provider-catalog.cjs';
 import { isRecord } from '../contract/llm-provider.cjs';
 
 interface StoredCatalog {
   version: 1;
   providers: Record<string, { checkedAt: number; models: ModelSpec[] }>;
+  probes?: Record<string, ModelProbeResult>;
+}
+
+function parseProbe(raw: unknown): ModelProbeResult | undefined {
+  if (!isRecord(raw) || typeof raw.checkedAt !== 'number' || typeof raw.ok !== 'boolean') return undefined;
+  return {
+    checkedAt: raw.checkedAt,
+    ok: raw.ok,
+    ...(typeof raw.ttftMs === 'number' && Number.isFinite(raw.ttftMs) ? { ttftMs: raw.ttftMs } : {}),
+    ...(typeof raw.totalMs === 'number' && Number.isFinite(raw.totalMs) ? { totalMs: raw.totalMs } : {}),
+    ...(typeof raw.tokensPerSec === 'number' && Number.isFinite(raw.tokensPerSec) ? { tokensPerSec: raw.tokensPerSec } : {}),
+    ...(typeof raw.streamingVerified === 'boolean' ? { streamingVerified: raw.streamingVerified } : {}),
+    ...(typeof raw.toolsVerified === 'boolean' ? { toolsVerified: raw.toolsVerified } : {}),
+    ...(typeof raw.error === 'string' && raw.error ? { error: raw.error } : {}),
+  };
 }
 
 function parseEntry(raw: unknown): ModelSpec | undefined {
@@ -17,6 +45,7 @@ function parseEntry(raw: unknown): ModelSpec | undefined {
       typeof raw.tools !== 'boolean' || typeof raw.vision !== 'boolean') {
     return undefined;
   }
+  const probe = parseProbe(raw.probe);
   return {
     id: raw.id,
     apiModel: raw.apiModel,
@@ -29,11 +58,12 @@ function parseEntry(raw: unknown): ModelSpec | undefined {
     ...(typeof raw.maxOutputTokens === 'number' && Number.isSafeInteger(raw.maxOutputTokens) && raw.maxOutputTokens > 0 ? { maxOutputTokens: raw.maxOutputTokens } : {}),
     ...(raw.outputTokenParameter === 'max_tokens' || raw.outputTokenParameter === 'max_completion_tokens' ? { outputTokenParameter: raw.outputTokenParameter } : {}),
     ...(isRecord(raw.extraBody) ? { extraBody: raw.extraBody } : {}),
+    ...(probe ? { probe } : {}),
   };
 }
 
 export class ProviderCatalogStore {
-  private data: StoredCatalog = { version: 1, providers: {} };
+  private data: StoredCatalog = { version: 1, providers: {}, probes: {} };
   private pendingWrite: Promise<void> = Promise.resolve();
 
   constructor(private readonly path: string) {}
@@ -49,7 +79,14 @@ export class ProviderCatalogStore {
           item !== undefined && item.provider === providerId && providerOfModel(item.id) === providerId);
         if (models.length) providers[providerId] = { checkedAt: entry.checkedAt, models };
       }
-      this.data = { version: 1, providers };
+      const probes: Record<string, ModelProbeResult> = {};
+      if (isRecord(parsed.probes)) {
+        for (const [modelId, rawProbe] of Object.entries(parsed.probes)) {
+          const parsedProbe = parseProbe(rawProbe);
+          if (parsedProbe) probes[modelId] = parsedProbe;
+        }
+      }
+      this.data = { version: 1, providers, probes };
     } catch {
       // Fall back cleanly to built-in model presets if no catalog exists yet.
     }
@@ -77,8 +114,20 @@ export class ProviderCatalogStore {
   saveProvider(provider: ProviderId, models: ModelSpec[], checkedAt = Date.now(), isCurrent = () => true): Promise<void> {
     return this.update((current) => {
       if (!isCurrent() || (current.providers[provider]?.checkedAt ?? 0) > checkedAt) return undefined;
-      return { version: 1, providers: { ...current.providers, [provider]: { checkedAt, models } } };
+      return {
+        version: 1,
+        providers: { ...current.providers, [provider]: { checkedAt, models } },
+        probes: current.probes ?? {},
+      };
     });
+  }
+
+  saveModelProbe(modelId: string, probe: ModelProbeResult): Promise<void> {
+    return this.update((current) => ({
+      version: 1,
+      providers: current.providers,
+      probes: { ...(current.probes ?? {}), [modelId]: probe },
+    }));
   }
 
   removeProvider(provider: ProviderId): Promise<void> {
@@ -86,18 +135,28 @@ export class ProviderCatalogStore {
       if (!Object.hasOwn(current.providers, provider)) return undefined;
       const providers = { ...current.providers };
       delete providers[provider];
-      return { version: 1, providers };
+      return { version: 1, providers, probes: current.probes ?? {} };
     });
+  }
+
+  private attachProbe(spec: ModelSpec): ModelSpec {
+    const probe = this.data.probes?.[spec.id];
+    if (!probe) return spec;
+    return {
+      ...spec,
+      probe,
+      ...(typeof probe.toolsVerified === 'boolean' ? { tools: probe.toolsVerified } : {}),
+    };
   }
 
   resolve(modelId: string, providerNameLookup?: (providerId: ProviderId) => string | undefined): ModelSpec {
     for (const entry of Object.values(this.data.providers)) {
       const found = entry.models.find((m) => m.id === modelId);
-      if (found) return found;
+      if (found) return this.attachProbe(found);
     }
     const spec = modelSpec(modelId);
     const customName = providerNameLookup?.(spec.provider);
-    return customName ? modelSpec(modelId, undefined, customName) : spec;
+    return this.attachProbe(customName ? modelSpec(modelId, undefined, customName) : spec);
   }
 
   allSpecs(activeProviderIds: readonly ProviderId[] = [...new Set(['nvidia', 'openrouter', ...Object.keys(this.data.providers)])]): ModelSpec[] {
@@ -105,11 +164,11 @@ export class ProviderCatalogStore {
     for (const providerId of activeProviderIds) {
       const cached = this.data.providers[providerId]?.models;
       if (cached?.length) {
-        for (const item of cached) combined.set(item.id, item);
+        for (const item of cached) combined.set(item.id, this.attachProbe(item));
       } else {
         for (const id of aiModels) {
           const spec = modelSpecs[id]!;
-          if (spec.provider === providerId) combined.set(spec.id, spec);
+          if (spec.provider === providerId) combined.set(spec.id, this.attachProbe(spec));
         }
       }
     }
@@ -123,14 +182,17 @@ export class ProviderCatalogStore {
   }
 
   entries(activeProviderIds?: readonly ProviderId[]): ProviderModelEntry[] {
-    return this.allSpecs(activeProviderIds).map(({ id, provider, label, free, tools, vision, contextLength }) => ({
+    return this.allSpecs(activeProviderIds).map(({ id, apiModel, provider, label, free, tools, vision, contextLength, maxOutputTokens, probe }) => ({
       id,
+      apiModel,
       provider,
       label,
       free: Boolean(free),
       tools,
       vision,
       ...(contextLength ? { contextLength } : {}),
+      ...(maxOutputTokens ? { maxOutputTokens } : {}),
+      ...(probe ? { probe } : {}),
     }));
   }
 
@@ -140,14 +202,8 @@ export class ProviderCatalogStore {
     return record;
   }
 
-  workspaceMap(activeProviderIds?: readonly ProviderId[]): Record<string, string> {
-    const specs = this.allSpecs(activeProviderIds);
-    const lookup = new Map(specs.map((spec) => [spec.id, spec]));
-    return Object.fromEntries(specs.map((spec) => [spec.id, selectWorkspaceModel(spec.id, true, lookup)]));
-  }
-
-  connections(activeProviderIds: readonly ProviderId[] = [...new Set(['nvidia', 'openrouter', ...Object.keys(this.data.providers)])]): Record<string, ProviderConnectionStatus> {
-    const summarize = (providerId: ProviderId): ProviderConnectionStatus => {
+  connections(activeProviderIds: readonly ProviderId[] = [...new Set(['nvidia', 'openrouter', ...Object.keys(this.data.providers)])]): Record<string, ProviderConnectionStatus | null> {
+    const summarize = (providerId: ProviderId): ProviderConnectionStatus | null => {
       const entry = this.data.providers[providerId];
       if (!entry) return null;
       return {

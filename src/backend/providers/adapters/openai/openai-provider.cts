@@ -56,7 +56,11 @@ export class OpenAiProvider implements LlmProvider<AiModel>, AgentProvider<AiMod
     if (!spec.vision && messages.some((message) => Array.isArray(message.content))) {
       throw new ChatError('This model does not accept images. Choose a vision-capable model in Settings or remove the images.', 'unsupported_image');
     }
-    const key = normalizeApiKey(apiKey, providerName);
+    const trimmedKey = apiKey.trim();
+    const key = trimmedKey ? normalizeApiKey(trimmedKey, providerName) : '';
+    if (!key && !provider.apiKeyOptional) {
+      throw new ChatError(`Enter a valid ${providerName} API key.`);
+    }
     const timeout = AbortSignal.timeout(this.timeoutMs);
     const requestSignal = AbortSignal.any([signal, timeout]);
     let receivedHeaders = false;
@@ -65,10 +69,10 @@ export class OpenAiProvider implements LlmProvider<AiModel>, AgentProvider<AiMod
       const options: RequestInit = {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${key}`,
           'Content-Type': 'application/json',
           Accept: 'text/event-stream',
           ...provider.headers,
+          ...(key ? { Authorization: `Bearer ${key}` } : {}),
         },
         body: JSON.stringify({
           model: spec.apiModel,

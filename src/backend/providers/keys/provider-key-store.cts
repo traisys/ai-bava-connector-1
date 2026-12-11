@@ -1,12 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import type { NvidiaKeyStatus } from '../../../shared/contracts/desktop-api.cjs';
+import type { ProviderId, ProviderKeyStatus } from '../../../shared/types/provider.cjs';
 import { ChatError } from '../contract/llm-provider.cjs';
-import { isBuiltinProviderId, isProviderId, normalizeApiKey, providers } from '../index.cjs';
-import type { ProviderId } from '../index.cjs';
+import { isBuiltinProviderId, isProviderId, normalizeApiKey, providers } from '../catalog/provider-catalog.cjs';
 
-interface KeyEncryption {
+export interface KeyEncryption {
   isAsyncEncryptionAvailable(): Promise<boolean>;
   encryptStringAsync(value: string): Promise<Buffer>;
   decryptStringAsync(value: Buffer): Promise<{ result: string }>;
@@ -16,25 +15,24 @@ function isMissing(error: unknown): boolean {
   return (error as NodeJS.ErrnoException | null)?.code === 'ENOENT';
 }
 
-export class NvidiaKeyStore {
+export class SingleProviderKeyStore {
   private readonly unavailable: string;
   private readonly unreadable: string;
 
   constructor(
     private readonly path: string,
     private readonly encryption: KeyEncryption,
-    private readonly providerName = 'NVIDIA',
+    readonly providerName = 'Provider',
   ) {
     this.unavailable = `Protected storage is unavailable. The ${providerName} API key cannot be used or saved.`;
-    this.unreadable = `The saved ${providerName} API key could not be read. Replace it in Settings.`;
+    this.unreadable = `The saved ${providerName} API key could not be read. Replace it in Providers.`;
   }
 
   private async available(): Promise<boolean> {
-    // The Windows build uses DPAPI. Do not accept a platform with a plaintext-backed fallback.
     return process.platform === 'win32' && await this.encryption.isAsyncEncryptionAvailable().catch(() => false);
   }
 
-  async status(): Promise<NvidiaKeyStatus> {
+  async status(): Promise<ProviderKeyStatus> {
     let saved = false;
     try {
       const file = await stat(this.path);
@@ -88,14 +86,14 @@ export class NvidiaKeyStore {
 }
 
 export class ProviderKeyStore {
-  private readonly stores = new Map<ProviderId, NvidiaKeyStore>();
+  private readonly stores = new Map<ProviderId, SingleProviderKeyStore>();
 
   constructor(
     private readonly directory: string,
     private readonly encryption: KeyEncryption,
   ) {
-    this.stores.set('nvidia', new NvidiaKeyStore(join(directory, 'nvidia-key.bin'), encryption, providers.nvidia.name));
-    this.stores.set('openrouter', new NvidiaKeyStore(join(directory, 'openrouter-key.bin'), encryption, providers.openrouter.name));
+    this.stores.set('nvidia', new SingleProviderKeyStore(join(directory, 'nvidia-key.bin'), encryption, providers.nvidia.name));
+    this.stores.set('openrouter', new SingleProviderKeyStore(join(directory, 'openrouter-key.bin'), encryption, providers.openrouter.name));
   }
 
   private filePath(provider: ProviderId): string {
@@ -104,12 +102,12 @@ export class ProviderKeyStore {
     return join(this.directory, `provider-${provider}-key.bin`);
   }
 
-  for(provider: ProviderId, providerName?: string): NvidiaKeyStore {
+  for(provider: ProviderId, providerName?: string): SingleProviderKeyStore {
     if (!isProviderId(provider)) throw new ChatError('Select a supported AI provider.');
     const resolvedName = providerName ?? (isBuiltinProviderId(provider) ? providers[provider].name : undefined);
     const existing = this.stores.get(provider);
-    if (existing && (!resolvedName || existing['providerName'] === resolvedName)) return existing;
-    const store = new NvidiaKeyStore(
+    if (existing && (!resolvedName || existing.providerName === resolvedName)) return existing;
+    const store = new SingleProviderKeyStore(
       this.filePath(provider),
       this.encryption,
       resolvedName ?? provider,
@@ -118,16 +116,11 @@ export class ProviderKeyStore {
     return store;
   }
 
-  async statuses(providerList: readonly { id: ProviderId; name: string }[] = [providers.nvidia, providers.openrouter]): Promise<Record<string, NvidiaKeyStatus>> {
+  async statuses(providerList: readonly { id: ProviderId; name: string }[] = [providers.nvidia, providers.openrouter]): Promise<Record<string, ProviderKeyStatus>> {
     const entries = await Promise.all(
       providerList.map(async ({ id, name }) => [id, await this.for(id, name).status()] as const),
     );
     return Object.fromEntries(entries);
-  }
-
-  async readAll(providerList: readonly { id: ProviderId; name: string }[]): Promise<string[]> {
-    const keys = await Promise.all(providerList.map(({ id, name }) => this.read(id, name).catch(() => null)));
-    return keys.filter((key): key is string => Boolean(key));
   }
 
   read(provider: ProviderId = 'nvidia', providerName?: string): Promise<string | null> {
