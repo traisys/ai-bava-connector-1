@@ -91,7 +91,7 @@ export async function testProviderConnection(
     if (!isRecord(item) || typeof item.id !== 'string') continue;
     const rawId = item.id.trim();
     if (!rawId || rawId === 'openrouter/auto') continue;
-    const id = providerId === 'nvidia' ? rawId : `${providerId}:${rawId}`;
+    const id = `${providerId}:${rawId}`;
     if (!isValidModelId(id)) continue;
 
     const topProvider = isRecord(item.top_provider) ? item.top_provider : undefined;
@@ -102,9 +102,9 @@ export async function testProviderConnection(
     const limits = { ...(contextLength && { contextLength }), ...(maxOutputTokens && { maxOutputTokens }) };
 
     if (providerId === 'nvidia') {
-      const builtin = modelSpecs[id];
+      const builtin = modelSpecs[id] ?? modelSpecs[rawId];
       if (builtin) {
-        seen.set(id, { ...builtin, ...limits });
+        seen.set(id, { ...builtin, id, ...limits });
         continue;
       }
       if (/embed|rerank|bge-|nv-embed/i.test(rawId)) continue;

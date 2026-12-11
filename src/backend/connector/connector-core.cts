@@ -43,7 +43,9 @@ export interface ExposedModelRecord {
   object: 'model';
   created: number;
   owned_by: string;
+  display_name: string;
   provider: ProviderId;
+  provider_name: string;
   free: boolean;
   tools: boolean;
   vision: boolean;
@@ -131,7 +133,9 @@ export class ConnectorCore {
           object: 'model',
           created,
           owned_by: 'ai-bava-connector',
+          display_name: `${alias.alias} → ${target.provider.name} / ${target.spec.apiModel}`,
           provider: target.provider.id,
+          provider_name: target.provider.name,
           free: Boolean(target.spec.free),
           tools: target.spec.tools,
           vision: target.spec.vision,
@@ -143,12 +147,16 @@ export class ConnectorCore {
     }
 
     for (const spec of visibleSpecs) {
+      const exposedId = spec.id.startsWith(`${spec.provider}:`) ? spec.id : `${spec.provider}:${spec.id}`;
+      const providerName = this.registry.get(spec.provider)?.name ?? spec.provider;
       records.push({
-        id: spec.id,
+        id: exposedId,
         object: 'model',
         created,
         owned_by: spec.provider,
+        display_name: `${providerName} / ${spec.apiModel}`,
         provider: spec.provider,
+        provider_name: providerName,
         free: Boolean(spec.free),
         tools: spec.tools,
         vision: spec.vision,

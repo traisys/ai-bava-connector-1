@@ -60,7 +60,7 @@ async function startTestServer(port, fetchImpl) {
     clientName: defaultClient.name,
     cleanup: async () => {
       await server.stop();
-      await rm(dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     },
   };
 }
@@ -115,6 +115,9 @@ test('UnifiedApiServer serves /health, auth-protected /v1/models, chat completio
     const modelsJson = await modelsRes.json();
     assert.equal(modelsJson.object, 'list');
     assert.ok(modelsJson.data.some((m) => m.id === 'bava/coder'));
+    const nvidiaExposed = modelsJson.data.find((m) => m.provider === 'nvidia');
+    assert.ok(nvidiaExposed && nvidiaExposed.id.startsWith('nvidia:'), 'NVIDIA models must expose nvidia: prefix');
+    assert.ok(nvidiaExposed.display_name.startsWith('NVIDIA NIM / '), 'Exposed models must include provider display_name');
 
     // 4. POST /v1/chat/completions (non-streaming via alias)
     const chatRes = await fetch(`${base}/v1/chat/completions`, {

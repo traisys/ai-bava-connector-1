@@ -150,8 +150,9 @@ export class ProviderCatalogStore {
   }
 
   resolve(modelId: string, providerNameLookup?: (providerId: ProviderId) => string | undefined): ModelSpec {
+    const unprefixedNvidia = modelId.startsWith('nvidia:') ? modelId.slice('nvidia:'.length) : undefined;
     for (const entry of Object.values(this.data.providers)) {
-      const found = entry.models.find((m) => m.id === modelId);
+      const found = entry.models.find((m) => m.id === modelId || (unprefixedNvidia !== undefined && m.id === unprefixedNvidia));
       if (found) return this.attachProbe(found);
     }
     const spec = modelSpec(modelId);
